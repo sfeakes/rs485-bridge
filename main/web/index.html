@@ -1,0 +1,297 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pool bus bridge</title>
+<style>
+:root{
+  --bg:#edf2f0; --panel:#f9fbfa; --ink:#12262a; --muted:#587076; --rule:#c5d3d0;
+  --water:#0b7a9c; --req:#b36f12; --rep:#0c8566; --bad:#b23a2e; --chip:#e3ece9;
+  --mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace; --sans:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+}
+@media (prefers-color-scheme:dark){
+  :root{ --bg:#0d191c; --panel:#132125; --ink:#d8e6e4; --muted:#8ba4a9; --rule:#27393e;
+         --water:#4cc0e0; --req:#e3a152; --rep:#4cc9a0; --bad:#ea7b6e; --chip:#1b2f34; }
+}
+*{box-sizing:border-box}
+html{font:15px/1.5 var(--sans);color:var(--ink);background:var(--bg)}
+body{margin:0;padding:0 16px 48px}
+main{max-width:1020px;margin:0 auto}
+h1{font-size:1.35rem;margin:0;font-weight:650;letter-spacing:-.01em}
+h2{font-size:1.02rem;margin:0 0 12px;font-weight:650}
+header{display:flex;flex-wrap:wrap;gap:8px 20px;align-items:baseline;justify-content:space-between;padding:22px 0 14px}
+header .meta{color:var(--muted);font-size:.88rem;display:flex;gap:6px 16px;flex-wrap:wrap;align-items:center}
+.state{background:var(--chip);border:1px solid var(--rule);padding:1px 10px;border-radius:99px;color:var(--ink);font-weight:550}
+section{border-top:1px solid var(--rule);padding:20px 0}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(310px,1fr));gap:8px 40px}
+label{display:block;font-size:.88rem;color:var(--muted);margin:10px 0 3px}
+input,select,button{font:inherit;color:var(--ink)}
+input[type=text],input[type=password],input[type=number],select{width:100%;padding:7px 9px;background:var(--panel);border:1px solid var(--rule);border-radius:5px}
+input[type=file]{width:100%;font-size:.88rem}
+.row{display:flex;gap:12px}.row>*{flex:1}
+.check{display:flex;gap:8px;align-items:center;margin:12px 0 0;color:var(--ink);font-size:.92rem}
+.check input{width:auto}
+button{padding:7px 16px;border-radius:5px;border:1px solid var(--water);background:var(--water);color:#fff;cursor:pointer;font-weight:550}
+button.quiet{background:transparent;color:var(--water)}
+button:disabled{opacity:.5;cursor:default}
+:focus-visible{outline:2px solid var(--water);outline-offset:2px}
+.actions{display:flex;gap:10px;align-items:center;margin-top:16px;flex-wrap:wrap}
+.msg{font-size:.88rem;color:var(--muted)} .msg.err{color:var(--bad)} .msg.ok{color:var(--rep)}
+details{margin-top:12px} summary{cursor:pointer;color:var(--muted);font-size:.9rem}
+.hint{font-size:.85rem;color:var(--muted);margin:6px 0 0}
+dl{margin:0;display:grid;grid-template-columns:1fr auto;gap:5px 16px;font-size:.92rem}
+dt{color:var(--muted)} dd{margin:0;text-align:right;font-variant-numeric:tabular-nums;font-weight:550}
+
+/* the exchange lane: the one thing this page is about */
+.lane{position:relative;margin:6px 0 0;padding:0 0 22px}
+.track{position:relative;height:30px;background:var(--panel);border:1px solid var(--rule);border-radius:4px;margin-bottom:6px}
+.track .name{position:absolute;left:8px;top:5px;font-size:.78rem;color:var(--muted);z-index:2;pointer-events:none}
+.bar{position:absolute;top:3px;bottom:3px;border-radius:3px;min-width:3px}
+.bar.req{background:var(--req)} .bar.rep{background:var(--rep)} .bar.late{background:var(--bad)}
+.cut{position:absolute;top:0;bottom:22px;border-left:2px dashed var(--bad);z-index:3}
+.cut span{position:absolute;top:-1px;left:5px;font-size:.75rem;color:var(--bad);white-space:nowrap}
+.ticks{position:absolute;left:0;right:0;bottom:0;height:18px;font-size:.72rem;color:var(--muted)}
+.ticks i{position:absolute;font-style:normal;transform:translateX(-50%)}
+#xnote{margin:4px 0 0;font-size:.92rem}
+
+.logwrap{max-height:420px;overflow:auto;border:1px solid var(--rule);border-radius:5px;background:var(--panel)}
+table{border-collapse:collapse;width:100%;font-size:.83rem}
+th,td{padding:4px 9px;text-align:left;white-space:nowrap;border-bottom:1px solid var(--rule)}
+th{position:sticky;top:0;background:var(--panel);color:var(--muted);font-weight:550}
+td.n{text-align:right;font-variant-numeric:tabular-nums} td.hex{font-family:var(--mono);font-size:.78rem;white-space:normal;word-break:break-all;min-width:260px}
+.a-1,.a-6{color:var(--rep)} .a-2,.a-3,.a-4,.a-7,.a-8{color:var(--bad)} .a-0{color:var(--muted)} .a-5{color:var(--water)}
+@media(max-width:560px){ html{font-size:14px} .row{flex-direction:column;gap:0} }
+</style>
+</head>
+<body>
+<main>
+<header>
+  <h1>Pool bus bridge</h1>
+  <div class="meta"><span class="state" id="state">connecting…</span><span id="up"></span><span id="net"></span><span id="ver"></span></div>
+</header>
+
+<section aria-labelledby="h-ex">
+  <h2 id="h-ex">Last exchange</h2>
+  <div class="lane" id="lane">
+    <div class="track"><span class="name">Master request</span><div class="bar req" id="b-req" hidden></div></div>
+    <div class="track"><span class="name">VSP reply</span><div class="bar rep" id="b-rep" hidden></div></div>
+    <div class="cut" id="cut" hidden><span id="cut-l"></span></div>
+    <div class="ticks" id="ticks"></div>
+  </div>
+  <p id="xnote" class="msg">Waiting for a request to the configured ID…</p>
+</section>
+
+<div class="cols">
+<section aria-labelledby="h-cfg">
+  <h2 id="h-cfg">Bridge settings</h2>
+  <label for="mode">Mode</label>
+  <select id="mode"><option value="1">Sniff only: never transmit</option><option value="0">Bridge: filter and forward</option></select>
+  <div class="row">
+    <div><label for="proto">Protocol</label><select id="proto"><option value="0">Jandy</option><option value="1">Pentair</option></select></div>
+    <div><label for="id">Pump ID</label><select id="id"></select></div>
+  </div>
+  <p class="hint">Only frames sent to this ID reach the VSP. Everything else on the master bus is dropped.</p>
+  <label for="drop_late" class="check"><input type="checkbox" id="drop_late"> Drop replies the master has already given up on</label>
+  <div class="row">
+    <div><label for="cutoff_ms">Reply must start within (ms)</label><input type="number" id="cutoff_ms" min="5" max="200"></div>
+    <div><label for="reply_timeout_ms">Stop waiting after (ms)</label><input type="number" id="reply_timeout_ms" min="20" max="500"></div>
+  </div>
+  <p class="hint">These two values apply to the selected protocol.</p>
+  <details><summary>Advanced</summary>
+    <div class="row">
+      <div><label for="bus2_idle_gap_ms">VSP bus quiet time (ms)</label><input type="number" id="bus2_idle_gap_ms" min="2" max="50"></div>
+      <div><label for="reply_lead_bytes">Reply lead (bytes)</label><input type="number" id="reply_lead_bytes" min="0" max="8"></div>
+    </div>
+    <label for="reply_delay_ms">Test delay added to every reply (ms)</label>
+    <input type="number" id="reply_delay_ms" min="0" max="200">
+    <p class="hint">Raise the test delay until the controller stops accepting the pump to find its real timeout. Set it back to 0 afterwards.</p>
+    <label for="log_all" class="check"><input type="checkbox" id="log_all"> Log frames for every device, not just this ID</label>
+  </details>
+  <div class="actions"><button id="save-cfg">Save settings</button><span class="msg" id="cfg-msg"></span></div>
+</section>
+
+<section aria-labelledby="h-st">
+  <h2 id="h-st">Counters</h2>
+  <dl id="stats"></dl>
+  <div class="actions"><button class="quiet" id="reset-stats">Reset counters</button></div>
+</section>
+</div>
+
+<section aria-labelledby="h-log">
+  <h2 id="h-log">Frame log</h2>
+  <div class="logwrap"><table>
+    <thead><tr><th>Time (s)</th><th>Bus</th><th>What happened</th><th>Gap (ms)</th><th>Length (ms)</th><th>Bytes</th><th>Data</th></tr></thead>
+    <tbody id="log"></tbody></table></div>
+  <div class="actions"><button class="quiet" id="pause">Pause</button><button class="quiet" id="csv">Download CSV</button>
+    <span class="msg">Gap is the silence before the frame. For an unanswered probe it shows how long the controller waits.</span></div>
+</section>
+
+<div class="cols">
+<section aria-labelledby="h-net">
+  <h2 id="h-net">Network</h2>
+  <label for="ssid">WiFi network</label><input type="text" id="ssid" autocomplete="off">
+  <label for="pass">WiFi password</label><input type="password" id="pass" autocomplete="new-password" placeholder="leave blank to keep">
+  <label for="hostname">Name on the network</label><input type="text" id="hostname" autocomplete="off">
+  <label for="web_pass">Page password (user name: admin)</label><input type="password" id="web_pass" autocomplete="new-password" placeholder="leave blank to keep">
+  <label for="clear_web_pass" class="check"><input type="checkbox" id="clear_web_pass"> Remove the page password</label>
+  <p class="hint">If the bridge cannot join WiFi it starts its own network, “PoolBridge-…”, password <b>poolbridge</b>, at 192.168.4.1.</p>
+  <div class="actions"><button id="save-net">Save and restart</button><span class="msg" id="net-msg"></span></div>
+</section>
+
+<section aria-labelledby="h-fw">
+  <h2 id="h-fw">Firmware</h2>
+  <label for="fw">Update file (.bin built for this board)</label>
+  <input type="file" id="fw" accept=".bin">
+  <p class="hint">Install updates while the pump is idle. The bridge restarts when the upload finishes.</p>
+  <div class="actions"><button id="fw-go">Install update</button><span class="msg" id="fw-msg"></span></div>
+  <div class="actions"><button class="quiet" id="reboot">Restart bridge</button></div>
+</section>
+</div>
+</main>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const ACTS = ["Not for this ID","Forwarded to VSP","Dropped: VSP bus busy","Forward cut short","Malformed frame","Seen (sniff only)","Reply relayed","Reply too late, discarded","Unrequested VSP traffic"];
+const IDS = {0:[0x78,0x79,0x7a,0x7b], 1:Array.from({length:16},(_,i)=>0x60+i)};
+const hex2 = n => "0x"+n.toString(16).padStart(2,"0");
+let lastUp=0, cfg=null, draft=null, lastSeq=0, recs=[], paused=false, curProto=0;
+
+async function api(path, body){
+  const o = body===undefined ? {} : {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)};
+  const r = await fetch(path,o);
+  let j={}; try{ j=await r.json(); }catch(e){}
+  if(!r.ok) throw new Error(j.error||("request failed ("+r.status+")"));
+  return j;
+}
+function say(el,text,cls){ el.textContent=text; el.className="msg "+(cls||""); }
+
+/* ---- settings form ---- */
+const POL = ["jandy","pentair"];
+function fillIds(proto, sel){
+  const s=$("id"); s.innerHTML="";
+  IDS[proto].forEach(v=>{ const o=document.createElement("option"); o.value=v; o.textContent=hex2(v); s.appendChild(o); });
+  s.value = IDS[proto].includes(sel) ? sel : IDS[proto][0];
+}
+function fillPolicy(proto){
+  const p=draft[POL[proto]];
+  $("drop_late").checked=!!p.drop_late; $("cutoff_ms").value=p.cutoff_ms; $("reply_timeout_ms").value=p.reply_timeout_ms;
+}
+function stashPolicy(proto){
+  const p=draft[POL[proto]];
+  p.drop_late=$("drop_late").checked?1:0; p.cutoff_ms=+$("cutoff_ms").value; p.reply_timeout_ms=+$("reply_timeout_ms").value;
+}
+function fillForm(){
+  $("mode").value=draft.mode; $("proto").value=draft.proto; curProto=draft.proto;
+  fillIds(draft.proto, draft.id); fillPolicy(draft.proto);
+  ["bus2_idle_gap_ms","reply_lead_bytes","reply_delay_ms"].forEach(k=>$(k).value=draft[k]);
+  $("log_all").checked=!!draft.log_all;
+}
+$("proto").addEventListener("change",()=>{
+  stashPolicy(curProto); curProto=+$("proto").value; fillIds(curProto,+$("id").value); fillPolicy(curProto);
+});
+$("save-cfg").addEventListener("click",async()=>{
+  stashPolicy(curProto);
+  const body={...draft, mode:+$("mode").value, proto:curProto, id:+$("id").value, log_all:$("log_all").checked?1:0};
+  ["bus2_idle_gap_ms","reply_lead_bytes","reply_delay_ms"].forEach(k=>body[k]=+$(k).value);
+  try{ cfg=await api("/api/config",body); draft=JSON.parse(JSON.stringify(cfg)); fillForm(); say($("cfg-msg"),"Saved and applied.","ok"); }
+  catch(e){ say($("cfg-msg"),e.message,"err"); }
+});
+
+/* ---- status ---- */
+function fmtUp(s){ const d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60); return "up "+(d?d+"d ":"")+(h||d?h+"h ":"")+m+"m"; }
+const ms = us => (us/1000).toFixed(1);
+function row(k,v){ return "<dt>"+k+"</dt><dd>"+v+"</dd>"; }
+function showStatus(s){
+  $("state").textContent=s.state; $("up").textContent=fmtUp(s.uptime_s); $("ver").textContent="firmware "+s.version;
+  const w=s.wifi; $("net").textContent = w.sta ? ("WiFi "+w.ip+" ("+w.rssi+" dBm)") : (w.ap ? ("own network "+w.ap_ssid) : "WiFi connecting…");
+  const t=s.stats, avg=t.lat_n?ms(t.lat_avg_us):"–";
+  $("stats").innerHTML =
+    row("Requests for this ID",t.req_match)+row("Forwarded to VSP",t.req_fwd)+row("Replies relayed",t.replies_relayed)+
+    row("Replies too late",t.replies_late)+row("No reply from VSP",t.no_reply)+row("Dropped, VSP bus busy",t.req_drop_busy)+
+    row("Other frames ignored",t.m_dropped)+
+    row("VSP response time min / avg / max (ms)", t.lat_n ? ms(t.lat_min_us)+" / "+avg+" / "+ms(t.lat_max_us) : "–")+
+    row("Reply start after request, last / max (ms)", t.lat_n ? ms(t.lag_last_us)+" / "+ms(t.lag_max_us) : "–")+
+    row("Serial errors",t.uart_errors);
+}
+
+/* ---- exchange lane ---- */
+const SPAN=120; // ms shown
+(function ticks(){ let h=""; for(let t=0;t<=SPAN;t+=20) h+='<i style="left:'+(t/SPAN*100)+'%">'+t+' ms</i>'; $("ticks").innerHTML=h; })();
+function pct(msv){ return Math.max(0,Math.min(100,msv/SPAN*100))+"%"; }
+function showExchange(){
+  let qi=-1; for(let i=recs.length-1;i>=0;i--){ if(recs[i].bus===1 && (recs[i].act===1||recs[i].act===5)){ qi=i; break; } }
+  if(qi<0) return;
+  const q=recs[qi]; let p=null;
+  for(let i=qi+1;i<recs.length;i++){ if(recs[i].bus===2 && recs[i].t_us>=q.t_us){ p=recs[i]; break; } }
+  const rq=$("b-req"); rq.hidden=false; rq.style.left="0"; rq.style.width=(q.dur_us/1000/SPAN*100)+"%";
+  const reqEnd=q.dur_us/1000, cut=draft?draft[POL[draft.proto]].cutoff_ms:0;
+  if(draft && draft.mode===0){ $("cut").hidden=false; $("cut").style.left=pct(reqEnd+cut); $("cut-l").textContent="cutoff"; } else $("cut").hidden=true;
+  const rp=$("b-rep");
+  if(!p){ rp.hidden=true; $("xnote").textContent="Request sent at "+(q.t_us/1e6).toFixed(3)+" s. No reply seen from the VSP."; $("xnote").className="msg err"; return; }
+  const start=(p.t_us-q.t_us)/1000, turn=start-reqEnd;
+  rp.hidden=false; rp.style.left=pct(start); rp.style.width=(p.dur_us/1000/SPAN*100)+"%";
+  rp.className="bar "+(p.act===7?"late":"rep");
+  const verdict = p.act===6?"relayed to the master":p.act===7?"too late, discarded":p.act===5?"seen (sniff only)":"reply";
+  $("xnote").textContent="VSP began replying "+turn.toFixed(1)+" ms after the request ended: "+verdict+".";
+  $("xnote").className="msg "+(p.act===7?"err":"");
+}
+
+/* ---- log ---- */
+function renderLog(){
+  const tb=$("log"); let h="";
+  for(let i=recs.length-1;i>=0 && i>recs.length-201;i--){
+    const r=recs[i];
+    h+='<tr class="a-'+r.act+'"><td class="n">'+(r.t_us/1e6).toFixed(3)+'</td><td>'+(r.bus===1?"master":"VSP")+'</td><td>'+(ACTS[r.act]||r.act)+
+       '</td><td class="n">'+ms(r.gap_us)+'</td><td class="n">'+ms(r.dur_us)+'</td><td class="n">'+r.len+'</td><td class="hex">'+r.hex+(r.trunc?" …":"")+'</td></tr>';
+  }
+  tb.innerHTML=h;
+}
+$("pause").addEventListener("click",()=>{ paused=!paused; $("pause").textContent=paused?"Resume":"Pause"; });
+$("csv").addEventListener("click",()=>{
+  let c="seq,time_s,bus,action,gap_ms,length_ms,bytes,hex\n";
+  recs.forEach(r=>{ c+=[r.seq,(r.t_us/1e6).toFixed(6),r.bus,'"'+(ACTS[r.act]||r.act)+'"',ms(r.gap_us),ms(r.dur_us),r.len,'"'+r.hex+'"'].join(",")+"\n"; });
+  const a=document.createElement("a"); a.href=URL.createObjectURL(new Blob([c],{type:"text/csv"})); a.download="bus-log.csv"; a.click();
+});
+$("reset-stats").addEventListener("click",()=>api("/api/stats/reset",{}).catch(()=>{}));
+
+/* ---- network, firmware ---- */
+$("save-net").addEventListener("click",async()=>{
+  const b={ssid:$("ssid").value,pass:$("pass").value,hostname:$("hostname").value,web_pass:$("web_pass").value,clear_web_pass:$("clear_web_pass").checked};
+  try{ await api("/api/net",b); say($("net-msg"),"Saved. Restarting; reconnect in about 15 seconds.","ok"); }catch(e){ say($("net-msg"),e.message,"err"); }
+});
+$("reboot").addEventListener("click",async()=>{ try{ await api("/api/reboot",{}); }catch(e){} });
+$("fw-go").addEventListener("click",()=>{
+  const f=$("fw").files[0]; if(!f){ say($("fw-msg"),"Choose a .bin file first.","err"); return; }
+  const x=new XMLHttpRequest(); x.open("POST","/api/ota");
+  x.upload.onprogress=e=>{ if(e.lengthComputable) say($("fw-msg"),"Uploading "+Math.round(e.loaded/e.total*100)+"%"); };
+  x.onload=()=>{ if(x.status===200) say($("fw-msg"),"Installed. Restarting; reload in about 15 seconds.","ok");
+                 else { let m="Update failed."; try{ m=JSON.parse(x.responseText).error; }catch(e){} say($("fw-msg"),m,"err"); } };
+  x.onerror=()=>say($("fw-msg"),"Connection lost during upload.","err");
+  x.send(f);
+});
+
+/* ---- polling ---- */
+async function poll(){
+  try{
+    const st=await api("/api/status");
+    if(st.uptime_s < lastUp){ lastSeq=0; recs=[]; }       // device restarted: its log numbering started over
+    lastUp=st.uptime_s; showStatus(st);
+    if(!paused){
+      const l=await api("/api/log?since="+lastSeq+"&max=40");
+      lastSeq=l.last;
+      if(l.recs.length){ recs=recs.concat(l.recs); if(recs.length>400) recs=recs.slice(-400); renderLog(); showExchange(); }
+    }
+  }catch(e){ $("state").textContent="no connection"; }
+}
+(async function init(){
+  try{
+    cfg=await api("/api/config"); draft=JSON.parse(JSON.stringify(cfg)); fillForm();
+    const n=await api("/api/net"); $("ssid").value=n.ssid; $("hostname").value=n.hostname;
+  }catch(e){ say($("cfg-msg"),e.message,"err"); }
+  poll(); setInterval(poll,1000);
+})();
+</script>
+</body>
+</html>

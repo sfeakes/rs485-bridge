@@ -1,0 +1,10 @@
+# 1 ms scheduler tick: the bridge task wakes at least every millisecond (= one byte time at 9600 baud)
+CONFIG_FREERTOS_HZ=1000
+# Keep the UART interrupt alive while flash is being written (OTA, NVS)
+CONFIG_UART_ISR_IN_IRAM=y
+CONFIG_COMPILER_OPTIMIZATION_PERF=y
+# Two OTA slots so the web UI can update the firmware
+CONFIG_PARTITION_TABLE_TWO_OTA=y
+CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
+CONFIG_HTTPD_MAX_REQ_HDR_LEN=1024
+CONFIG_LWIP_MAX_SOCKETS=10
