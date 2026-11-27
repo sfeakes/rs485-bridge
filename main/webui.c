@@ -14,7 +14,6 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "cJSON.h"
-#include "mbedtls/base64.h"
 #include <string.h>
 #include <stdlib.h>
 #include <stdio.h>
@@ -25,6 +24,34 @@ extern const uint8_t index_html_end[]   asm("_binary_index_html_end");
 
 /* ------------------------------------------------------------- helpers */
 
+static int b64val(int c)
+{
+    if (c >= 'A' && c <= 'Z') return c - 'A';
+    if (c >= 'a' && c <= 'z') return c - 'a' + 26;
+    if (c >= '0' && c <= '9') return c - '0' + 52;
+    if (c == '+') return 62;
+    if (c == '/') return 63;
+    return -1;
+}
+
+/* Minimal base64 decoder (avoids depending on mbedtls headers, which changed in IDF 6). */
+static int b64_decode(const char *in, unsigned char *out, size_t cap)
+{
+    unsigned acc = 0; int bits = 0; size_t n = 0;
+    for (; *in && *in != '='; in++) {
+        int v = b64val((unsigned char)*in);
+        if (v < 0) return -1;
+        acc = (acc << 6) | (unsigned)v; bits += 6;
+        if (bits >= 8) {
+            bits -= 8;
+            if (n >= cap) return -1;
+            out[n++] = (unsigned char)((acc >> bits) & 0xFF);
+            acc &= (1u << bits) - 1;
+        }
+    }
+    return (int)n;
+}
+
 static bool authorized(httpd_req_t *req)
 {
     const char *pw = config_net()->web_pass;
@@ -32,13 +59,14 @@ static bool authorized(httpd_req_t *req)
     char hdr[160];
     if (httpd_req_get_hdr_value_str(req, "Authorization", hdr, sizeof hdr) != ESP_OK) return false;
     if (strncmp(hdr, "Basic ", 6) != 0) return false;
-    unsigned char dec[100]; size_t olen = 0;
-    if (mbedtls_base64_decode(dec, sizeof dec - 1, &olen, (const unsigned char *)hdr + 6, strlen(hdr + 6)) != 0) return false;
+    unsigned char dec[100];
+    int olen = b64_decode(hdr + 6, dec, sizeof dec - 1);
+    if (olen < 0) return false;
     dec[olen] = 0;
     char want[48];
     snprintf(want, sizeof want, "admin:%s", pw);
     size_t wl = strlen(want);
-    if (olen != wl) return false;
+    if ((size_t)olen != wl) return false;
     unsigned char diff = 0;
     for (size_t i = 0; i < wl; i++) diff |= dec[i] ^ (unsigned char)want[i];
     return diff == 0;

@@ -1,3 +1,5 @@
 dependencies:
   espressif/mdns: "^1.4.0"
+  # cJSON moved out of ESP-IDF core into the component registry in IDF 6
+  espressif/cjson: "*"
   idf: ">=5.1"

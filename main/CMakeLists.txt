@@ -3,5 +3,5 @@ idf_component_register(
          "logbuf.c" "wifi_mgr.c" "webui.c"
     INCLUDE_DIRS "."
     EMBED_FILES "web/index.html"
-    REQUIRES driver esp_timer nvs_flash esp_wifi esp_netif esp_event esp_http_server
-             json app_update mbedtls esp_system)
+    REQUIRES esp_driver_uart esp_timer nvs_flash esp_wifi esp_netif esp_event
+             esp_http_server app_update esp_system)
